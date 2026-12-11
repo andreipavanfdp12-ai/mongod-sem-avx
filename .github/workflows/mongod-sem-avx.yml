@@ -119,6 +119,29 @@ jobs:
           head -25 "$HOME/saida/avx-no-binario.txt"
           echo "fechou=1" >> "$GITHUB_OUTPUT"
 
+      - name: Diagnóstico, quais funções ainda têm AVX (usa o binário com símbolos)
+        if: steps.pronto.outputs.fechou == '1'
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y -qq gawk >/dev/null 2>&1; cd "$HOME/mongo"
+          B=$(readlink -f bazel-bin/install/bin/mongod 2>/dev/null)
+          D=$(find -L bazel-bin/src/mongo/db -maxdepth 1 -name mongod_with_debug | head -1)
+          echo "binario com simbolos: $D"
+          objdump -d --no-show-raw-insn -C -j .text "$D" | gawk '
+            /^[0-9a-f]+ <.*>:$/ { fn=$0; sub(/^[0-9a-f]+ </,"",fn); sub(/>:$/,"",fn); addr=$1; next }
+            $2 ~ /^v/ && $2 !~ /^(vm(call|clear|launch|ptrld|ptrst|read|resume|write|xoff|xon|func)|ver[rw])$/ { n[fn]++; a[fn]=addr }
+            END { for (f in n) printf "%d\t%s\t%s\n", n[f], a[f], f }' | sort -rn > "$HOME/saida/avx-por-funcao.txt"
+          echo "funcoes com AVX: $(wc -l < "$HOME/saida/avx-por-funcao.txt")"
+          head -60 "$HOME/saida/avx-por-funcao.txt" | cut -c1-200
+          echo "--- por biblioteca/prefixo (primeiro termo do nome) ---"
+          awk -F'\t' '{ f=$3; sub(/\(.*/,"",f); split(f,p,"::"); k=(p[1]=="" ? f : p[1]); if (k ~ /^(std|__gnu_cxx|__cxxabiv1|__cxa|__gxx)/) k="libstdc++/cxxabi"; t[k]+=$1 } END { for (k in t) printf "%d\t%s\n", t[k], k }' "$HOME/saida/avx-por-funcao.txt" | sort -rn | head -40 | tee "$HOME/saida/avx-por-prefixo.txt"
+          echo "--- onde caiu no teste (offset 0x181a6277) ---"
+          nm -C -n "$D" | gawk '{ print }' | gawk -v alvo=181a6277 'BEGIN{t=strtonum("0x" alvo)} { v=strtonum("0x"$1); if (v<=t) last=$0; else { print last; exit } }'
+          echo "--- link: dinamico ou estatico? ---"
+          ldd "$HOME/saida/mongod" | head -20
+          file "$HOME/saida/mongod"
+          ls -la "$HOME/saida"
+
       - name: Publicar o resultado
         if: steps.pronto.outputs.fechou == '1'
         uses: actions/upload-artifact@v4
