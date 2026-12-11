@@ -54,9 +54,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libcurl4-openssl-dev liblzma-dev libssl-dev
-          cd "$HOME/mongo"
-          python buildscripts/install_bazel.py
+          # O MongoDB usa um Bazel próprio; o .bazeliskrc/.bazelversion do código dizem de onde baixar.
+          # O Bazelisk oficial já lê esses arquivos, então não preciso do install_bazel.py (que pede módulos Python extras).
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/bazel" https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64
+          chmod +x "$HOME/.local/bin/bazel"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          cd "$HOME/mongo"
+          "$HOME/.local/bin/bazel" --version
 
       - name: Restaurar o cache das rodadas anteriores
         uses: actions/cache/restore@v4
