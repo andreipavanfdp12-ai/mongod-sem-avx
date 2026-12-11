@@ -1,0 +1,137 @@
+name: mongod-sem-avx
+
+# Compila o mongod 8.2.6 trocando -march=sandybridge (usa AVX) por -march=nehalem (sem AVX).
+# O runner gratuito tem 4 núcleos e limite de 6 h por tarefa; o build não cabe numa rodada só.
+# Por isso o cache do Bazel é salvo no fim de cada rodada e a próxima continua de onde parou.
+
+on:
+  workflow_dispatch:
+    inputs:
+      rodada:
+        description: "Número da rodada (a própria tarefa dispara a próxima)"
+        default: "1"
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  MONGO_TAG: r8.2.6
+  MARCH: nehalem
+  MAX_RODADAS: "10"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Liberar espaço em disco
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h / /mnt
+
+      - name: Baixar o código oficial do MongoDB
+        run: |
+          mkdir -p "$HOME/mongo"
+          curl -fsSL "https://github.com/mongodb/mongo/archive/refs/tags/${MONGO_TAG}.tar.gz" | tar -xz -C "$HOME/mongo" --strip-components=1
+
+      - name: Trocar a flag de processador (a única mudança no código)
+        shell: bash
+        run: |
+          cd "$HOME/mongo"
+          F=bazel/toolchains/cc/mongo_linux/mongo_compiler_flags.bzl
+          grep -c '"-march=sandybridge"' "$F"
+          sed -i "s/\"-march=sandybridge\"/\"-march=${MARCH}\"/" "$F"
+          grep -n -B1 -A3 -- "-march=${MARCH}" "$F"
+          ! grep -q 'march=sandybridge' "$F"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Dependências do sistema e Bazel
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libcurl4-openssl-dev liblzma-dev libssl-dev
+          cd "$HOME/mongo"
+          python buildscripts/install_bazel.py
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Restaurar o cache das rodadas anteriores
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/bazel-disk-cache
+            ~/bazel-repo-cache
+          key: bazel-${{ github.run_id }}
+          restore-keys: |
+            bazel-
+
+      - name: Compilar o mongod (para sozinho antes do limite de tempo)
+        id: build
+        timeout-minutes: 325
+        continue-on-error: true
+        run: |
+          cd "$HOME/mongo"
+          set +e
+          timeout 318m bazel build install-mongod \
+            --disable_warnings_as_errors=True \
+            --disk_cache="$HOME/bazel-disk-cache" \
+            --repository_cache="$HOME/bazel-repo-cache" \
+            --jobs=4
+          code=$?
+          echo "codigo=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Salvar o cache (mesmo se o tempo acabou)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/bazel-disk-cache
+            ~/bazel-repo-cache
+          key: bazel-${{ github.run_id }}
+
+      - name: Terminou? Verificar AVX no binário
+        id: pronto
+        if: steps.build.outputs.codigo == '0'
+        run: |
+          cd "$HOME/mongo"
+          B=$(readlink -f bazel-bin/install/bin/mongod)
+          ls -la "$B"
+          mkdir -p "$HOME/saida"
+          cp "$B" "$HOME/saida/mongod"
+          strip -s "$HOME/saida/mongod"
+          "$HOME/saida/mongod" --version | tee "$HOME/saida/versao.txt"
+          # Instruções AVX: tudo que começa com "v" (codificação VEX), menos as de virtualização.
+          objdump -d --no-show-raw-insn "$B" \
+            | awk '$2 ~ /^v/ && $2 !~ /^(vm(call|clear|launch|ptrld|ptrst|read|resume|write|xoff|xon|func)|ver[rw])$/ {c[$2]++; t++} END{print "TOTAL_VEX", t+0; for(k in c) print c[k], k}' \
+            | sort -rn > "$HOME/saida/avx-no-binario.txt"
+          head -25 "$HOME/saida/avx-no-binario.txt"
+          echo "fechou=1" >> "$GITHUB_OUTPUT"
+
+      - name: Publicar o resultado
+        if: steps.pronto.outputs.fechou == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mongod-8.2.6-sem-avx
+          path: ~/saida/*
+          retention-days: 30
+
+      - name: Continuar na próxima rodada
+        if: steps.build.outputs.codigo != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RODADA: ${{ inputs.rodada }}
+        run: |
+          echo "Build parou com código ${{ steps.build.outputs.codigo }} na rodada $RODADA"
+          if [ "${{ steps.build.outputs.codigo }}" != "124" ]; then
+            echo "Não foi por tempo: é erro de compilação. Não vou repetir."
+            exit 1
+          fi
+          if [ "$RODADA" -ge "$MAX_RODADAS" ]; then
+            echo "Chegou no limite de rodadas."
+            exit 1
+          fi
+          gh workflow run mongod-sem-avx.yml --repo "${{ github.repository }}" -f rodada=$((RODADA + 1))
