@@ -47,6 +47,9 @@ jobs:
           sed -i "s/\"-march=sandybridge\"/\"-march=${MARCH}\"/" "$F"
           grep -n -B1 -A3 -- "-march=${MARCH}" "$F"
           ! grep -q 'march=sandybridge' "$F"
+          # Código de terceiros liga -Werror por conta própria; com o GCC do sistema isso derruba o build por aviso.
+          grep -rl --include=BUILD.bazel --include=*.bzl -E '"-Werror"' src/third_party | xargs -r sed -i 's/"-Werror"/"-Wno-error"/'
+          grep -rn --include=BUILD.bazel -E '"-Wno-error"' src/third_party/tcmalloc/BUILD.bazel | head -2
 
       - uses: actions/setup-python@v5
         with:
@@ -85,7 +88,7 @@ jobs:
           export USE_NATIVE_TOOLCHAIN=1 CC=gcc-14 CXX=g++-14
           gcc-14 --version | head -1
           timeout 318m bazel build install-mongod \
-            --config=opt \
+            --config=opt --features=-fortify_source \
             --js_engine=none \
             --cxxopt=-std=c++20 --host_cxxopt=-std=c++20 \
             --repo_env=CC=gcc-14 --repo_env=CXX=g++-14 --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=0 \
