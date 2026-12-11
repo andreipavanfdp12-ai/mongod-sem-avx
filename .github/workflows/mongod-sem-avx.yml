@@ -86,8 +86,7 @@ jobs:
           gcc-14 --version | head -1
           timeout 318m bazel build install-mongod \
             --js_engine=none \
-            --toolchain_resolution_debug='@@bazel_tools//tools/cpp:toolchain_type' \
-            --repo_env=CC=gcc-14 --repo_env=CXX=g++-14 \
+            --repo_env=CC=gcc-14 --repo_env=CXX=g++-14 --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=0 \
             --disable_warnings_as_errors=True \
             --disk_cache="$HOME/bazel-disk-cache" \
             --repository_cache="$HOME/bazel-repo-cache" \
