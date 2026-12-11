@@ -33,8 +33,10 @@ jobs:
 
       - name: Baixar o código oficial do MongoDB
         run: |
-          mkdir -p "$HOME/mongo"
-          curl -fsSL "https://github.com/mongodb/mongo/archive/refs/tags/${MONGO_TAG}.tar.gz" | tar -xz -C "$HOME/mongo" --strip-components=1
+          # Clone raso da tag (não o tarball): o build descobre a versão com `git describe`, que precisa do .git.
+          git clone --depth 1 --branch "${MONGO_TAG}" https://github.com/mongodb/mongo.git "$HOME/mongo"
+          cd "$HOME/mongo"
+          git describe --abbrev=0
 
       - name: Trocar a flag de processador (a única mudança no código)
         shell: bash
