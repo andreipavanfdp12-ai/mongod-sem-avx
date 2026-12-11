@@ -109,10 +109,11 @@ jobs:
           ls -la "$B"
           mkdir -p "$HOME/saida"
           cp "$B" "$HOME/saida/mongod"
+          chmod u+w "$HOME/saida/mongod"
           strip -s "$HOME/saida/mongod"
           "$HOME/saida/mongod" --version | tee "$HOME/saida/versao.txt"
           # Instruções AVX: tudo que começa com "v" (codificação VEX), menos as de virtualização.
-          objdump -d --no-show-raw-insn "$B" \
+          objdump -d --no-show-raw-insn "$HOME/saida/mongod" \
             | awk '$2 ~ /^v/ && $2 !~ /^(vm(call|clear|launch|ptrld|ptrst|read|resume|write|xoff|xon|func)|ver[rw])$/ {c[$2]++; t++} END{print "TOTAL_VEX", t+0; for(k in c) print c[k], k}' \
             | sort -rn > "$HOME/saida/avx-no-binario.txt"
           head -25 "$HOME/saida/avx-no-binario.txt"
