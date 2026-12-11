@@ -38,7 +38,7 @@ jobs:
           cd "$HOME/mongo"
           git describe --abbrev=0
 
-      - name: Trocar a flag de processador (a única mudança no código)
+      - name: Trocar a flag de processador
         shell: bash
         run: |
           cd "$HOME/mongo"
@@ -55,7 +55,7 @@ jobs:
       - name: Dependências do sistema e Bazel
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libcurl4-openssl-dev liblzma-dev libssl-dev
+          sudo apt-get install -y build-essential gcc-14 g++-14 libcurl4-openssl-dev liblzma-dev libssl-dev
           # O MongoDB usa um Bazel próprio; o .bazeliskrc/.bazelversion do código dizem de onde baixar.
           # O Bazelisk oficial já lê esses arquivos, então não preciso do install_bazel.py (que pede módulos Python extras).
           mkdir -p "$HOME/.local/bin"
@@ -71,9 +71,9 @@ jobs:
           path: |
             ~/bazel-disk-cache
             ~/bazel-repo-cache
-          key: bazel-${{ github.run_id }}
+          key: bazelnat-${{ github.run_id }}
           restore-keys: |
-            bazel-
+            bazelnat-
 
       - name: Compilar o mongod (para sozinho antes do limite de tempo)
         id: build
@@ -82,7 +82,11 @@ jobs:
         run: |
           cd "$HOME/mongo"
           set +e
+          export USE_NATIVE_TOOLCHAIN=1 CC=gcc-14 CXX=g++-14
+          gcc-14 --version | head -1
           timeout 318m bazel build install-mongod \
+            --js_engine=none \
+            --repo_env=CC=gcc-14 --repo_env=CXX=g++-14 \
             --disable_warnings_as_errors=True \
             --disk_cache="$HOME/bazel-disk-cache" \
             --repository_cache="$HOME/bazel-repo-cache" \
@@ -98,7 +102,7 @@ jobs:
           path: |
             ~/bazel-disk-cache
             ~/bazel-repo-cache
-          key: bazel-${{ github.run_id }}
+          key: bazelnat-${{ github.run_id }}
 
       - name: Terminou? Verificar AVX no binário
         id: pronto
